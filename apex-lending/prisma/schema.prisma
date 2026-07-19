@@ -1,0 +1,288 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  BORROWER
+  LENDER
+  ADMIN
+  COMPLIANCE
+}
+
+enum LoanStatus {
+  DRAFT
+  APPLIED
+  UNDERWRITING
+  APPROVED
+  ACTIVE
+  REPAID
+  DEFAULTED
+}
+
+enum InvestmentStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  LOSS
+}
+
+enum PaymentStatus {
+  SCHEDULED
+  PAID
+  OVERDUE
+  LATE
+}
+
+enum PaymentType {
+  PRINCIPAL
+  INTEREST
+  PENALTY
+}
+
+enum DocumentCategory {
+  KYC
+  INCOME_PROOF
+  TAX_RETURN
+  LOAN_AGREEMENT
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum KycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiskGrade {
+  A
+  B
+  C
+  D
+  E
+  F
+}
+
+enum RiskTolerance {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+  INVESTMENT
+  PAYMENT_RECEIVED
+  PAYMENT_MADE
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum ComplianceStatus {
+  PASSED
+  WARNING
+  FAILED
+}
+
+model User {
+  id             String         @id @default(uuid())
+  email          String         @unique
+  passwordHash   String?
+  name           String
+  role           Role           @default(BORROWER)
+  status         String         @default("ACTIVE") // ACTIVE, SUSPENDED, PENDING_KYC
+  oauthGoogleId  String?        @unique
+  oauthGithubId  String?        @unique
+  mfaSecret      String?
+  mfaEnabled     Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  loans          Loan[]         @relation("BorrowerLoans")
+  investments    Investment[]   @relation("LenderInvestments")
+  documents      Document[]
+  kyc            Kyc?
+  riskProfile    RiskProfile?
+  portfolio      Portfolio?
+  transactions   Transaction[]
+  complianceLogs ComplianceLog[]
+  auditLogs      AuditLog[]
+
+  @@map("users")
+}
+
+model Loan {
+  id             String          @id @default(uuid())
+  borrowerId     String
+  amount         Float
+  interestRate   Float
+  termMonths     Int
+  status         LoanStatus      @default(DRAFT)
+  purpose        String
+  description    String
+  riskGrade      RiskGrade       @default(C)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  borrower       User            @relation("BorrowerLoans", fields: [borrowerId], references: [id], onDelete: Cascade)
+  investments    Investment[]
+  payments       Payment[]
+  documents      Document[]
+  complianceLogs ComplianceLog[]
+
+  @@map("loans")
+}
+
+model Investment {
+  id          String           @id @default(uuid())
+  lenderId    String
+  loanId      String
+  amount      Float
+  status      InvestmentStatus @default(PENDING)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  lender      User             @relation("LenderInvestments", fields: [lenderId], references: [id], onDelete: Cascade)
+  loan        Loan             @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  payments    Payment[]
+
+  @@map("investments")
+}
+
+model Payment {
+  id           String        @id @default(uuid())
+  loanId       String
+  investmentId String?
+  amount       Float
+  dueDate      DateTime
+  paidDate     DateTime?
+  status       PaymentStatus @default(SCHEDULED)
+  type         PaymentType   @default(PRINCIPAL)
+  createdAt    DateTime      @default(now())
+
+  loan         Loan          @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  investment   Investment?   @relation(fields: [investmentId], references: [id], onDelete: SetNull)
+
+  @@map("payments")
+}
+
+model Document {
+  id        String           @id @default(uuid())
+  userId    String
+  loanId    String?
+  name      String
+  fileType  String
+  url       String
+  category  DocumentCategory @default(KYC)
+  status    DocumentStatus   @default(PENDING)
+  hash      String?
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loan      Loan?            @relation(fields: [loanId], references: [id], onDelete: SetNull)
+
+  @@map("documents")
+}
+
+model Kyc {
+  id             String    @id @default(uuid())
+  userId         String    @unique
+  documentType   String
+  documentNumber String
+  status         KycStatus @default(PENDING)
+  submittedAt    DateTime  @default(now())
+  reviewedAt     DateTime?
+  reviewerId     String?
+  notes          String?
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("kyc")
+}
+
+model RiskProfile {
+  id                String        @id @default(uuid())
+  userId            String        @unique
+  score             Int           @default(50)
+  grade             RiskGrade     @default(C)
+  debtToIncomeRatio Float         @default(0.0)
+  annualIncome      Float         @default(0.0)
+  employmentStatus  String        @default("Unemployed")
+  creditScore       Int           @default(600)
+  updatedAt         DateTime      @updatedAt
+
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("risk_profiles")
+}
+
+model Portfolio {
+  id             String        @id @default(uuid())
+  lenderId       String        @unique
+  balance        Float         @default(0.0)
+  investedAmount Float         @default(0.0)
+  interestEarned Float         @default(0.0)
+  riskTolerance  RiskTolerance @default(MEDIUM)
+  autoInvest     Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+
+  lender         User          @relation(fields: [lenderId], references: [id], onDelete: Cascade)
+
+  @@map("portfolios")
+}
+
+model Transaction {
+  id        String            @id @default(uuid())
+  userId    String
+  amount    Float
+  type      TransactionType
+  status    TransactionStatus @default(PENDING)
+  reference String?
+  createdAt DateTime          @default(now())
+
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("transactions")
+}
+
+model ComplianceLog {
+  id         String           @id @default(uuid())
+  loanId     String?
+  userId     String?
+  ruleName   String
+  status     ComplianceStatus @default(PASSED)
+  details    String?
+  verifiedAt DateTime         @default(now())
+
+  loan       Loan?            @relation(fields: [loanId], references: [id], onDelete: SetNull)
+  user       User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("compliance")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String
+  ipAddress String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
